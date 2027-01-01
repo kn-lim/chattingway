@@ -1,19 +1,12 @@
 package healthcheck_test
 
 import (
-	"fmt"
 	"testing"
 
-	"github.com/kn-lim/chattingway/v2/healthcheck"
+	"github.com/kn-lim/chattingway/v3/healthcheck"
 	"github.com/stretchr/testify/assert"
 )
 
 func TestEcho(t *testing.T) {
-	user := "testUser"
-	msg := "testMessage"
-
-	expected := fmt.Sprintf("Received Echo from %s: `%s`", user, msg)
-	actual := healthcheck.Echo(user, msg)
-
-	assert.Equal(t, expected, actual)
+	assert.Equal(t, "Received Echo from Alice: `hello`", healthcheck.Echo("Alice", "hello"))
 }

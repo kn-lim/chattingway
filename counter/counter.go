@@ -22,7 +22,7 @@ type Counter struct {
 	Message string `dynamodbav:"message"`
 }
 
-// CooldownError reports that the counter changed too recently.
+// CooldownError reports that the last increment of the counter was too recent.
 type CooldownError struct {
 	// Remaining is the time left before the next increment can succeed.
 	Remaining time.Duration
@@ -51,8 +51,8 @@ func key(guildID, name string) map[string]types.AttributeValue {
 }
 
 // Increment adds one to a counter and returns the new value.
-// If cooldown is more than zero, the counter must be older than the cooldown.
-// If the counter changed too recently, Increment returns a CooldownError.
+// If the last increment is not older than cooldown, Increment returns a *CooldownError.
+// A cooldown of zero turns this off.
 // If the counter does not exist, Increment creates it with a count of one.
 func Increment(ctx context.Context, table, region, guildID, name string, cooldown time.Duration) (Counter, error) {
 	client, err := newClient(ctx, region)
@@ -77,7 +77,7 @@ func Increment(ctx context.Context, table, region, guildID, name string, cooldow
 		ReturnValues:              types.ReturnValueAllNew,
 	}
 
-	// Add the condition and its value together. DynamoDB rejects a value that no expression uses.
+	// DynamoDB rejects a value that no expression uses, so add the value only with its condition.
 	if cooldown > 0 {
 		cutoff := now - int64(cooldown.Seconds())
 		values[":cutoff"] = &types.AttributeValueMemberN{Value: strconv.FormatInt(cutoff, 10)}
