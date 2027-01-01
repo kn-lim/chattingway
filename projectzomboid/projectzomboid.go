@@ -1,112 +1,44 @@
-// Package projectzomboid orchestrates the lifecycle of a Project Zomboid game server, coordinating its AWS EC2 host,
-// Cloudflare DNS record, and RCON connection.
+// Package projectzomboid describes the indifferentbroccoli/projectzomboid-server-docker container to the gameserver package.
+//
+// Container: https://github.com/indifferentbroccoli/projectzomboid-server-docker
 package projectzomboid
 
 import (
-	"context"
-	"errors"
-	"time"
+	"regexp"
+	"strconv"
+	"strings"
 
-	"github.com/aws/aws-sdk-go-v2/service/ec2/types"
-	"github.com/kn-lim/chattingway/v2/aws"
-	"github.com/kn-lim/chattingway/v2/cloudflare"
-	"github.com/kn-lim/chattingway/v2/rcon"
+	"github.com/kn-lim/chattingway/v3/gameserver"
 )
 
-const (
-	// waitTime is the delay, in seconds, used between sequential server operations such as saving and shutting down.
-	waitTime = 10
-
-	// statusCheckInterval is the interval, in seconds, between server status polls while waiting for the server to
-	// come online or go offline.
-	statusCheckInterval = 30
-)
-
-// Start boots the Project Zomboid server: it starts the EC2 host, waits for it to run, points the Cloudflare DNS record
-// at the host's public IP, and blocks until the game server responds to RCON.
-func Start(ctx context.Context, instanceID, region, host, port, password, cfToken, cfZoneID, cfRecordName string) error {
-	if err := aws.StartInstance(ctx, instanceID, region); err != nil {
-		return err
-	}
-
-	for {
-		output, err := aws.InstanceState(ctx, instanceID, region)
-		if err != nil && !errors.Is(err, aws.ErrInstanceNotFound) {
-			return err
-		}
-
-		if output == string(types.InstanceStateNameRunning) {
-			break
-		}
-
-		time.Sleep(time.Duration(waitTime) * time.Second)
-	}
-
-	publicIP, err := aws.InstancePublicIP(ctx, instanceID, region)
-	if err != nil {
-		return err
-	}
-
-	if err := cloudflare.CreateDNSRecord(ctx, cfToken, cfZoneID, cfRecordName, publicIP); err != nil {
-		return err
-	}
-
-	for {
-		time.Sleep(time.Duration(statusCheckInterval) * time.Second)
-
-		if status, _ := Status(host, port, password); status {
-			break
-		}
-	}
-
-	return nil
+// Game is a Project Zomboid server in an indifferentbroccoli/projectzomboid-server-docker container.
+var Game = gameserver.Game{
+	// The container writes the RCON address and password to this file when it starts
+	RCONCLI:        "rcon-cli -c /home/steam/server/rcon.yml",
+	PlayersCommand: "players",
+	ParsePlayers:   parsePlayers,
 }
 
-// Status reports whether the Project Zomboid server is online by issuing an RCON "players" command to the given host.
-func Status(host, port, password string) (bool, error) {
-	output, err := rcon.Run(host, port, password, "players")
+var playersPattern = regexp.MustCompile(`(?s)Players connected \((\d+)\):(.*)`)
+
+// parsePlayers reads the output of the RCON "players" command, which has one "-name" line per player.
+func parsePlayers(output string) (*int, []string) {
+	match := playersPattern.FindStringSubmatch(output)
+	if match == nil {
+		return nil, nil
+	}
+
+	count, err := strconv.Atoi(match[1])
 	if err != nil {
-		return false, err
+		return nil, nil
 	}
 
-	if output == "" {
-		return false, errors.New("projectzomboid: received empty output for status")
-	}
-
-	return true, nil
-}
-
-// Stop shuts down the Project Zomboid server: it saves and quits the game via RCON, waits for the server to go offline,
-// stops the EC2 host, and removes the Cloudflare DNS record.
-func Stop(ctx context.Context, instanceID, region, host, port, password, cfToken, cfZoneID, cfRecordName string) error {
-	var err error
-	_, err = rcon.Run(host, port, password, "save")
-	if err != nil {
-		return err
-	}
-
-	time.Sleep(time.Duration(waitTime) * time.Second)
-
-	_, err = rcon.Run(host, port, password, "quit")
-	if err != nil {
-		return err
-	}
-
-	for {
-		time.Sleep(time.Duration(statusCheckInterval) * time.Second)
-
-		if status, _ := Status(host, port, password); !status {
-			break
+	var players []string
+	for line := range strings.Lines(match[2]) {
+		if name, ok := strings.CutPrefix(strings.TrimSpace(line), "-"); ok {
+			players = append(players, name)
 		}
 	}
 
-	if err := aws.StopInstance(ctx, instanceID, region); err != nil {
-		return err
-	}
-
-	if err := cloudflare.DeleteDNSRecord(ctx, cfToken, cfZoneID, cfRecordName); err != nil {
-		return err
-	}
-
-	return nil
+	return &count, players
 }
