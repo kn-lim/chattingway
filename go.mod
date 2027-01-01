@@ -9,7 +9,7 @@ require (
 	github.com/aws/aws-sdk-go-v2/service/dynamodb v1.76.6
 	github.com/aws/aws-sdk-go-v2/service/ec2 v1.358.3
 	github.com/aws/aws-sdk-go-v2/service/ssm v1.86.6
-	github.com/cloudflare/cloudflare-go/v7 v7.15.0
+	github.com/cloudflare/cloudflare-go/v7 v7.16.0
 	github.com/stretchr/testify v1.12.1
 )
 
